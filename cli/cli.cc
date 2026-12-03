@@ -181,12 +181,33 @@ static int run_repl() {
   return 0;
 }
 
+static std::string resolve_folder_entry(const std::string &dir) {
+  const char *order[] = { "stealify.json", "stealify.ts", "stealify.mts", "stealify.js" };
+  for (const char *name : order) {
+    std::string p = dir.empty() ? std::string(name) : (dir + PATH_SEP + name);
+    if (file_exists(p)) return p;
+  }
+  return {};
+}
+
+static int run_entry(const std::string &path) {
+  if (path.size() >= 5 && path.substr(path.size() - 5) == ".json") {
+    std::ifstream ifs(path, std::ios::binary);
+    if (!ifs) return 1;
+    std::ostringstream ss;
+    ss << ifs.rdbuf();
+    std::printf("%s\n", ss.str().c_str());
+    return 0;
+  }
+  return run_file(path);
+}
+
 #ifndef B8G_SHARED
 int main(int argc, char **argv) {
   if (argc >= 2) {
     std::string_view arg1(argv[1]);
     if (arg1 == "-v" || arg1 == "--version") {
-      std::printf("stealify 2.0.0 (pure FFI · b8g-v8.dll · zero node)\n");
+      std::printf("stealify 2.0.0 (pure FFI · b8g-v8.dll · .json>.ts>.mts)\n");
       return 0;
     }
     if (arg1 == "-e" || arg1 == "--eval" || arg1 == "-p" || arg1 == "--print") {
@@ -206,17 +227,18 @@ int main(int argc, char **argv) {
     }
     std::string target(arg1);
     if (dir_exists(target)) {
-      std::string dir_js = target + PATH_SEP + "stealify.js";
-      if (file_exists(dir_js)) return run_file(dir_js);
+      std::string entry = resolve_folder_entry(target);
+      if (!entry.empty()) return run_entry(entry);
     }
     if (file_exists(target)) {
-      return run_file(target);
+      return run_entry(target);
     }
   }
 
-  if (file_exists("stealify.js")) return run_file("stealify.js");
-  std::string default_js = exe_dir() + PATH_SEP + "stealify.js";
-  if (file_exists(default_js)) return run_file(default_js);
+  std::string cwd_entry = resolve_folder_entry("");
+  if (!cwd_entry.empty()) return run_entry(cwd_entry);
+  std::string exe_entry = resolve_folder_entry(exe_dir());
+  if (!exe_entry.empty()) return run_entry(exe_entry);
   return run_repl();
 }
 #endif
