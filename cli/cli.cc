@@ -1,16 +1,14 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 /*
- * stealify/modules/cli/cli.cc — Minimal, permanent build-once `stealify.exe`.
+ * stealify/modules/cli/cli.cc — Pure FFI-Only `stealify.exe` (ZERO Node.js!).
  *
- * Linked ONLY against `b8g-stealify-abi.h`. Zero feature flags:
- *   - `-e` / `--eval "<expr>"`  -> evaluate natively, exit 0/1 (silent unless console.log)
- *   - `-p` / `--print "<expr>"` -> evaluate natively, always print .toString() result
- *   - `-v` / `--version`        -> print binary version
- *   - `<file.mts|js|dir>`       -> run file (or `<dir>/stealify.mts` if dir)
- *   - Default (no script arg):
- *       1. `./stealify.mts` (or `./stealify.js`) in CWD
- *       2. `<exeDir>/stealify.mts` next to `stealify.exe`
- *       3. Native interactive REPL (`stealify> `)
+ * Linked ONLY against `b8g-stealify-abi.h`. Loads `b8g-v8.dll` (real V8 15.3
+ * exposing ONLY `globalThis.ffi` + `console.log`) via 4-symbol FFI:
+ *   - `-e` / `--eval "<js>"`  -> evaluate natively in V8, exit 0/1
+ *   - `-p` / `--print "<js>"` -> evaluate natively in V8, print .toString()
+ *   - `-v` / `--version`      -> print binary version
+ *   - `<file.js|mjs|dir>`     -> run file (or `<dir>/stealify.js`) natively in V8
+ *   - Default: `./stealify.js` -> `<exeDir>/stealify.js` -> native V8 REPL
  */
 
 #include "b8g-stealify-abi.h"
@@ -43,7 +41,7 @@
   static constexpr char PATH_SEP = '/';
 #endif
 
-struct es_vm_arena_t {
+struct b8g_v8_arena_t {
   uint32_t magic;
   uint32_t status;
   uint32_t src_len;
@@ -88,16 +86,12 @@ static std::string exe_dir() {
 #endif
 }
 
-static bool ends_with(std::string_view s, std::string_view suf) {
-  return s.size() >= suf.size() && s.substr(s.size() - suf.size()) == suf;
-}
-
-struct NativeJsEngine {
+struct V8FfiRuntime {
   LibHandle lib = nullptr;
   b8g_mod_init_fn fn_init = nullptr;
   b8g_mod_step_fn fn_step = nullptr;
   b8g_mod_close_fn fn_close = nullptr;
-  es_vm_arena_t *arena = nullptr;
+  b8g_v8_arena_t *arena = nullptr;
   std::string name;
 
   bool open() {
@@ -117,8 +111,8 @@ struct NativeJsEngine {
     fn_step  = reinterpret_cast<b8g_mod_step_fn>(lib_sym(lib, "b8g_mod_step"));
     fn_close = reinterpret_cast<b8g_mod_close_fn>(lib_sym(lib, "b8g_mod_close"));
     if (!fn_init || !fn_step || !fn_close) { close(); return false; }
-    arena = static_cast<es_vm_arena_t *>(std::calloc(1, sizeof(es_vm_arena_t)));
-    if (!arena || fn_init(arena, sizeof(es_vm_arena_t)) != 0) { close(); return false; }
+    arena = static_cast<b8g_v8_arena_t *>(std::calloc(1, sizeof(b8g_v8_arena_t)));
+    if (!arena || fn_init(arena, sizeof(b8g_v8_arena_t)) != 0) { close(); return false; }
     return true;
   }
 
@@ -148,32 +142,32 @@ struct NativeJsEngine {
   }
 };
 
-static int cmd_run_native_file(const std::string &path) {
+static int run_file(const std::string &path) {
   std::ifstream ifs(path, std::ios::binary);
   if (!ifs) {
-    std::fprintf(stderr, "[stealify] FAIL: cannot read file: %s\n", path.c_str());
+    std::fprintf(stderr, "[stealify] FAIL: cannot read %s\n", path.c_str());
     return 1;
   }
   std::ostringstream ss;
   ss << ifs.rdbuf();
-  NativeJsEngine eng;
-  if (!eng.open()) {
-    std::fprintf(stderr, "[stealify] FAIL: neither b8g-v8.dll nor ecma-script-vm-eval.dll found next to stealify.exe\n");
+  V8FfiRuntime rt;
+  if (!rt.open()) {
+    std::fprintf(stderr, "[stealify] FAIL: b8g-v8.dll not found next to stealify.exe\n");
     return 1;
   }
-  int rc = eng.eval(ss.str(), path, false);
-  eng.close();
+  int rc = rt.eval(ss.str(), path, false);
+  rt.close();
   return rc;
 }
 
-static int cmd_native_repl() {
-  NativeJsEngine eng;
-  if (!eng.open()) {
-    std::fprintf(stderr, "[stealify] FAIL: no native JS engine (b8g-v8.dll / ecma-script-vm-eval.dll) next to stealify.exe\n");
+static int run_repl() {
+  V8FfiRuntime rt;
+  if (!rt.open()) {
+    std::fprintf(stderr, "[stealify] FAIL: b8g-v8.dll not found next to stealify.exe\n");
     return 1;
   }
-  std::printf("stealify 2.0.0 REPL (%s · b8g-stealify-abi 0x%08X) — type .exit to quit\n",
-              eng.name.c_str(), B8G_STEALIFY_ABI_MAGIC);
+  std::printf("stealify 2.0.0 FFI REPL (%s · b8g-stealify-abi 0x%08X) — .exit to quit\n",
+              rt.name.c_str(), B8G_STEALIFY_ABI_MAGIC);
   std::string line;
   while (true) {
     std::printf("stealify> ");
@@ -181,47 +175,10 @@ static int cmd_native_repl() {
     if (!std::getline(std::cin, line)) break;
     if (line == ".exit" || line == "exit" || line == "quit") break;
     if (line.empty()) continue;
-    eng.eval(line, "<repl>", true);
+    rt.eval(line, "<repl>", true);
   }
-  eng.close();
+  rt.close();
   return 0;
-}
-
-static int exec_mts_entrypoint(const std::string &script_path, int arg_start, int argc, char **argv) {
-#if defined(_WIN32)
-  std::string dir = exe_dir();
-  SetEnvironmentVariableA("STEALIFY_EXE_DIR", dir.c_str());
-  SetEnvironmentVariableA("STEALIFY_ENTRYPOINT", script_path.c_str());
-  std::string bootstrap = dir + PATH_SEP + "bootstrap-lo.mts";
-  std::string cmd = "node";
-  if (file_exists(bootstrap)) {
-    cmd += " --import \"file:///";
-    for (char c : bootstrap) cmd += (c == '\\' ? '/' : c);
-    cmd += "\"";
-  }
-  cmd += " \"" + script_path + "\"";
-  for (int i = arg_start; i < argc; ++i) {
-    cmd += " \"";
-    cmd += argv[i];
-    cmd += "\"";
-  }
-  STARTUPINFOA si{};
-  si.cb = sizeof(si);
-  PROCESS_INFORMATION pi{};
-  if (!CreateProcessA(nullptr, cmd.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi)) {
-    std::fprintf(stderr, "[stealify] FAIL: CreateProcessA failed (err=%lu)\n", GetLastError());
-    return 1;
-  }
-  WaitForSingleObject(pi.hProcess, INFINITE);
-  DWORD code = 0;
-  GetExitCodeProcess(pi.hProcess, &code);
-  CloseHandle(pi.hProcess);
-  CloseHandle(pi.hThread);
-  return static_cast<int>(code);
-#else
-  (void)script_path; (void)arg_start; (void)argc; (void)argv;
-  return 1;
-#endif
 }
 
 #ifndef B8G_SHARED
@@ -229,58 +186,37 @@ int main(int argc, char **argv) {
   if (argc >= 2) {
     std::string_view arg1(argv[1]);
     if (arg1 == "-v" || arg1 == "--version") {
-      std::printf("stealify 2.0.0 (stealify/modules/cli/cli.cc · b8g-stealify-abi 0x%08X)\n", B8G_STEALIFY_ABI_MAGIC);
+      std::printf("stealify 2.0.0 (pure FFI · b8g-v8.dll · zero node)\n");
       return 0;
     }
     if (arg1 == "-e" || arg1 == "--eval" || arg1 == "-p" || arg1 == "--print") {
       bool always_print = (arg1 == "-p" || arg1 == "--print");
       if (argc < 3) {
-        std::fprintf(stderr, "Usage: stealify %.*s \"<expr>\"\n", static_cast<int>(arg1.size()), arg1.data());
+        std::fprintf(stderr, "Usage: stealify %.*s \"<js>\"\n", static_cast<int>(arg1.size()), arg1.data());
         return 1;
       }
-      NativeJsEngine eng;
-      if (!eng.open()) {
-        std::fprintf(stderr, "[stealify] FAIL: no native JS engine next to stealify.exe\n");
+      V8FfiRuntime rt;
+      if (!rt.open()) {
+        std::fprintf(stderr, "[stealify] FAIL: b8g-v8.dll not found next to stealify.exe\n");
         return 1;
       }
-      int rc = eng.eval(argv[2], always_print ? "<print>" : "<eval>", always_print);
-      eng.close();
+      int rc = rt.eval(argv[2], always_print ? "<print>" : "<eval>", always_print);
+      rt.close();
       return rc;
     }
-
-    /* Explicit script file or folder containing stealify.mts */
     std::string target(arg1);
     if (dir_exists(target)) {
-      std::string dir_mts = target + PATH_SEP + "stealify.mts";
-      if (file_exists(dir_mts)) return exec_mts_entrypoint(dir_mts, 2, argc, argv);
       std::string dir_js = target + PATH_SEP + "stealify.js";
-      if (file_exists(dir_js)) return cmd_run_native_file(dir_js);
+      if (file_exists(dir_js)) return run_file(dir_js);
     }
     if (file_exists(target)) {
-      if (ends_with(arg1, ".js") || ends_with(arg1, ".mjs")) {
-        return cmd_run_native_file(target);
-      }
-      if (ends_with(arg1, ".mts") || ends_with(arg1, ".ts")) {
-        return exec_mts_entrypoint(target, 2, argc, argv);
-      }
+      return run_file(target);
     }
   }
 
-  /* Fundamental default behavior:
-   *   1. ./stealify.mts (or ./stealify.js) in process.cwd()
-   *   2. <exeDir>/stealify.mts next to stealify.exe
-   *   3. Native interactive REPL
-   */
-  if (file_exists("stealify.mts")) {
-    return exec_mts_entrypoint("stealify.mts", 1, argc, argv);
-  }
-  if (file_exists("stealify.js")) {
-    return cmd_run_native_file("stealify.js");
-  }
-  std::string default_mts = exe_dir() + PATH_SEP + "stealify.mts";
-  if (file_exists(default_mts)) {
-    return exec_mts_entrypoint(default_mts, 1, argc, argv);
-  }
-  return cmd_native_repl();
+  if (file_exists("stealify.js")) return run_file("stealify.js");
+  std::string default_js = exe_dir() + PATH_SEP + "stealify.js";
+  if (file_exists(default_js)) return run_file(default_js);
+  return run_repl();
 }
 #endif

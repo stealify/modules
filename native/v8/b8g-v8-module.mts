@@ -1,12 +1,16 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 /**
- * stealify/modules/native/v8/b8g-v8-module.mts — Real V8 15.3 Runtime Module (`b8g-v8.dll`).
+ * stealify/modules/native/v8/b8g-v8-module.mts — Pure FFI-Only V8 15.3 Runtime (`b8g-v8.dll`).
  *
- * Implements the universal 4-symbol `b8g-stealify-abi.h` contract (`b8g_mod_info`,
- * `b8g_mod_init`, `b8g_mod_step`, `b8g_mod_close`) around `v8_monolith.lib` so
- * `stealify.exe` (`dup_v8 = 0 B`) loads V8 dynamically once and runs full ES2025
- * (`JSON`, `Promise`, `RegExp`, `Uint8Array`, `globalThis.lo`, `globalThis.host`,
- * `stealifyModules`) 100% natively with ZERO `node.exe`.
+ * Exposes ONLY the native FFI boundary to V8 (`globalThis.ffi` + `console.log`):
+ *   - `ffi.open(path)`              -> BigInt handle (`LoadLibraryA` / `dlopen`)
+ *   - `ffi.sym(handle, name)`       -> BigInt fn ptr (`GetProcAddress` / `dlsym`)
+ *   - `ffi.close(handle)`           -> boolean (`FreeLibrary` / `dlclose`)
+ *   - `ffi.call(fnPtr, ...args)`    -> BigInt result (0..4 int/BigInt/string/ArrayBuffer args)
+ *   - `ffi.b8g(path)`               -> 4-symbol `b8g-stealify-abi.h` handle `{ info(), init(ab), step(op, arg), close() }`
+ *   - `ffi.v8` / `ffi.platform`     -> runtime metadata
+ *
+ * ZERO `node:*` imports. ZERO hardcoded FS/module wrappers. Pure FFI boundary.
  */
 
 import { defineBuild, resolveForgeRoot, runMain } from '../../../lang/src/build-api.mts';
@@ -39,9 +43,20 @@ export function emitB8gV8Cpp20(): string {
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
-#include <sstream>
 #include <string>
+
+#if defined(_WIN32)
+  #define WIN32_LEAN_AND_MEAN
+  #include <windows.h>
+  static uintptr_t os_dlopen(const char *p) { return reinterpret_cast<uintptr_t>(LoadLibraryA(p)); }
+  static uintptr_t os_dlsym(uintptr_t h, const char *s) { return reinterpret_cast<uintptr_t>(GetProcAddress(reinterpret_cast<HMODULE>(h), s)); }
+  static bool os_dlclose(uintptr_t h) { return h ? (FreeLibrary(reinterpret_cast<HMODULE>(h)) != 0) : false; }
+#else
+  #include <dlfcn.h>
+  static uintptr_t os_dlopen(const char *p) { return reinterpret_cast<uintptr_t>(dlopen(p, RTLD_NOW | RTLD_LOCAL)); }
+  static uintptr_t os_dlsym(uintptr_t h, const char *s) { return reinterpret_cast<uintptr_t>(dlsym(reinterpret_cast<void *>(h), s)); }
+  static bool os_dlclose(uintptr_t h) { return h ? (dlclose(reinterpret_cast<void *>(h)) == 0) : false; }
+#endif
 
 /* ABI-exact shim for v8_monolith.lib's libc++ (std::__Cr) NewDefaultPlatform signature */
 namespace std {
@@ -69,7 +84,6 @@ namespace v8::platform {
 }
 
 #define B8G_V8_OP_EVAL  1u
-#define B8G_V8_OP_RESET 2u
 
 struct b8g_v8_arena_t {
   uint32_t magic;
@@ -99,6 +113,17 @@ static std::string to_std_str(v8::Isolate *iso, v8::Local<v8::Value> val) {
   return *utf8 ? std::string(*utf8, static_cast<size_t>(utf8.length())) : std::string();
 }
 
+static uintptr_t to_uptr(v8::Isolate *iso, v8::Local<v8::Value> val) {
+  if (val->IsBigInt()) {
+    bool lossless = false;
+    return static_cast<uintptr_t>(val.As<v8::BigInt>()->Uint64Value(&lossless));
+  }
+  if (val->IsNumber()) {
+    return static_cast<uintptr_t>(val->IntegerValue(iso->GetCurrentContext()).FromMaybe(0));
+  }
+  return 0;
+}
+
 static void js_console_log(const v8::FunctionCallbackInfo<v8::Value> &args) {
   v8::Isolate *iso = args.GetIsolate();
   for (int i = 0; i < args.Length(); ++i) {
@@ -111,111 +136,154 @@ static void js_console_log(const v8::FunctionCallbackInfo<v8::Value> &args) {
   if (g_arena) g_arena->did_print = 1u;
 }
 
-static void js_fs_read_text(const v8::FunctionCallbackInfo<v8::Value> &args) {
+static void js_ffi_open(const v8::FunctionCallbackInfo<v8::Value> &args) {
   v8::Isolate *iso = args.GetIsolate();
-  if (args.Length() < 1) return;
+  if (args.Length() < 1) { iso->ThrowError(v8_str(iso, "ffi.open(path) required")); return; }
   std::string path = to_std_str(iso, args[0]);
-  std::ifstream ifs(path, std::ios::binary);
-  if (!ifs) {
-    iso->ThrowError(v8_str(iso, ("fs.readText: cannot open " + path).c_str()));
-    return;
-  }
-  std::ostringstream ss;
-  ss << ifs.rdbuf();
-  std::string content = ss.str();
-  args.GetReturnValue().Set(
-    v8::String::NewFromUtf8(iso, content.data(), v8::NewStringType::kNormal, static_cast<int>(content.size())).ToLocalChecked()
-  );
+  uintptr_t h = os_dlopen(path.c_str());
+  args.GetReturnValue().Set(v8::BigInt::NewFromUnsigned(iso, static_cast<uint64_t>(h)));
 }
 
-static void js_fs_write_text(const v8::FunctionCallbackInfo<v8::Value> &args) {
+static void js_ffi_sym(const v8::FunctionCallbackInfo<v8::Value> &args) {
   v8::Isolate *iso = args.GetIsolate();
-  if (args.Length() < 2) return;
-  std::string path = to_std_str(iso, args[0]);
-  std::string data = to_std_str(iso, args[1]);
-  std::ofstream ofs(path, std::ios::binary);
-  if (!ofs) {
-    iso->ThrowError(v8_str(iso, ("fs.writeText: cannot open " + path).c_str()));
-    return;
-  }
-  ofs.write(data.data(), static_cast<std::streamsize>(data.size()));
-  args.GetReturnValue().Set(v8::Boolean::New(iso, true));
+  if (args.Length() < 2) { iso->ThrowError(v8_str(iso, "ffi.sym(handle, name) required")); return; }
+  uintptr_t h = to_uptr(iso, args[0]);
+  std::string name = to_std_str(iso, args[1]);
+  uintptr_t fn = os_dlsym(h, name.c_str());
+  args.GetReturnValue().Set(v8::BigInt::NewFromUnsigned(iso, static_cast<uint64_t>(fn)));
 }
 
-static void js_load_module(const v8::FunctionCallbackInfo<v8::Value> &args) {
+static void js_ffi_close(const v8::FunctionCallbackInfo<v8::Value> &args) {
   v8::Isolate *iso = args.GetIsolate();
-  v8::Local<v8::Context> ctx = iso->GetCurrentContext();
-  if (args.Length() < 1) {
-    iso->ThrowError(v8_str(iso, "lo.loadModule requires (specifier)"));
-    return;
-  }
-  std::string name = to_std_str(iso, args[0]);
-  v8::Local<v8::Object> global = ctx->Global();
-  if (name == "fs") {
-    v8::Local<v8::Value> lo_val;
-    if (global->Get(ctx, v8_str(iso, "lo")).ToLocal(&lo_val) && lo_val->IsObject()) {
-      v8::Local<v8::Value> fs_val;
-      if (lo_val.As<v8::Object>()->Get(ctx, v8_str(iso, "fs")).ToLocal(&fs_val)) {
-        args.GetReturnValue().Set(fs_val);
-        return;
-      }
+  if (args.Length() < 1) { args.GetReturnValue().Set(v8::Boolean::New(iso, false)); return; }
+  args.GetReturnValue().Set(v8::Boolean::New(iso, os_dlclose(to_uptr(iso, args[0]))));
+}
+
+static void js_ffi_call(const v8::FunctionCallbackInfo<v8::Value> &args) {
+  v8::Isolate *iso = args.GetIsolate();
+  if (args.Length() < 1) { iso->ThrowError(v8_str(iso, "ffi.call(fnPtr, ...args) required")); return; }
+  uintptr_t fn_addr = to_uptr(iso, args[0]);
+  if (!fn_addr) { iso->ThrowError(v8_str(iso, "ffi.call: null function pointer")); return; }
+
+  std::string str_storage[4];
+  uint64_t a[4] = {0, 0, 0, 0};
+  int nargs = args.Length() - 1;
+  if (nargs > 4) nargs = 4;
+  for (int i = 0; i < nargs; ++i) {
+    v8::Local<v8::Value> v = args[i + 1];
+    if (v->IsString()) {
+      str_storage[i] = to_std_str(iso, v);
+      a[i] = reinterpret_cast<uint64_t>(str_storage[i].c_str());
+    } else if (v->IsArrayBuffer()) {
+      a[i] = reinterpret_cast<uint64_t>(v.As<v8::ArrayBuffer>()->Data());
+    } else if (v->IsArrayBufferView()) {
+      auto view = v.As<v8::ArrayBufferView>();
+      a[i] = reinterpret_cast<uint64_t>(static_cast<uint8_t *>(view->Buffer()->Data()) + view->ByteOffset());
+    } else {
+      a[i] = static_cast<uint64_t>(to_uptr(iso, v));
     }
   }
-  if (name == "platform") {
-    v8::Local<v8::Object> p = v8::Object::New(iso);
-#if defined(_WIN32)
-    const char *os = "win32";
-#elif defined(__APPLE__)
-    const char *os = "darwin";
-#else
-    const char *os = "linux";
-#endif
-    p->Set(ctx, v8_str(iso, "os"), v8_str(iso, os)).Check();
-    p->Set(ctx, v8_str(iso, "runtime"), v8_str(iso, "b8g-v8")).Check();
-    p->Set(ctx, v8_str(iso, "v8"), v8_str(iso, v8::V8::GetVersion())).Check();
-    args.GetReturnValue().Set(p);
-    return;
+
+  int64_t ret = 0;
+  switch (nargs) {
+    case 0: ret = reinterpret_cast<int64_t(*)()>(fn_addr)(); break;
+    case 1: ret = reinterpret_cast<int64_t(*)(uint64_t)>(fn_addr)(a[0]); break;
+    case 2: ret = reinterpret_cast<int64_t(*)(uint64_t, uint64_t)>(fn_addr)(a[0], a[1]); break;
+    case 3: ret = reinterpret_cast<int64_t(*)(uint64_t, uint64_t, uint64_t)>(fn_addr)(a[0], a[1], a[2]); break;
+    default: ret = reinterpret_cast<int64_t(*)(uint64_t, uint64_t, uint64_t, uint64_t)>(fn_addr)(a[0], a[1], a[2], a[3]); break;
   }
-  if (name == "json") {
-    v8::Local<v8::Value> j_val;
-    if (global->Get(ctx, v8_str(iso, "JSON")).ToLocal(&j_val)) {
-      args.GetReturnValue().Set(j_val);
-      return;
-    }
-  }
-  iso->ThrowError(v8_str(iso, ("lo.loadModule: unknown module '" + name + "'").c_str()));
+  args.GetReturnValue().Set(v8::BigInt::New(iso, ret));
 }
 
-static void js_list_modules(const v8::FunctionCallbackInfo<v8::Value> &args) {
+struct B8gFfiMod {
+  uintptr_t handle;
+  b8g_mod_info_fn fn_info;
+  b8g_mod_init_fn fn_init;
+  b8g_mod_step_fn fn_step;
+  b8g_mod_close_fn fn_close;
+};
+
+static constexpr v8::ExternalPointerTypeTag B8G_FFI_TAG = static_cast<v8::ExternalPointerTypeTag>(1);
+
+static void js_b8g_info(const v8::FunctionCallbackInfo<v8::Value> &args) {
   v8::Isolate *iso = args.GetIsolate();
   v8::Local<v8::Context> ctx = iso->GetCurrentContext();
-  v8::Local<v8::Array> arr = v8::Array::New(iso, 3);
-  arr->Set(ctx, 0, v8_str(iso, "fs")).Check();
-  arr->Set(ctx, 1, v8_str(iso, "platform")).Check();
-  arr->Set(ctx, 2, v8_str(iso, "json")).Check();
-  args.GetReturnValue().Set(arr);
+  auto *m = static_cast<B8gFfiMod *>(args.Data().As<v8::External>()->Value(B8G_FFI_TAG));
+  const b8g_lo_info_t *mi = m->fn_info();
+  v8::Local<v8::Object> o = v8::Object::New(iso);
+  o->Set(ctx, v8_str(iso, "name"), v8_str(iso, mi->name)).Check();
+  o->Set(ctx, v8_str(iso, "ociRef"), v8_str(iso, mi->oci_ref)).Check();
+  o->Set(ctx, v8_str(iso, "magic"), v8::Integer::NewFromUnsigned(iso, mi->magic)).Check();
+  o->Set(ctx, v8_str(iso, "abiVersion"), v8::Integer::NewFromUnsigned(iso, mi->abi_version)).Check();
+  o->Set(ctx, v8_str(iso, "arenaMinBytes"), v8::Integer::NewFromUnsigned(iso, mi->arena_min_bytes)).Check();
+  args.GetReturnValue().Set(o);
+}
+
+static void js_b8g_init(const v8::FunctionCallbackInfo<v8::Value> &args) {
+  v8::Isolate *iso = args.GetIsolate();
+  auto *m = static_cast<B8gFfiMod *>(args.Data().As<v8::External>()->Value(B8G_FFI_TAG));
+  if (args.Length() < 1 || !args[0]->IsArrayBuffer()) {
+    iso->ThrowError(v8_str(iso, "b8g.init(ArrayBuffer) required"));
+    return;
+  }
+  auto ab = args[0].As<v8::ArrayBuffer>();
+  int32_t rc = m->fn_init(ab->Data(), static_cast<uint64_t>(ab->ByteLength()));
+  args.GetReturnValue().Set(v8::Integer::New(iso, rc));
+}
+
+static void js_b8g_step(const v8::FunctionCallbackInfo<v8::Value> &args) {
+  v8::Isolate *iso = args.GetIsolate();
+  auto *m = static_cast<B8gFfiMod *>(args.Data().As<v8::External>()->Value(B8G_FFI_TAG));
+  uint32_t op = args.Length() >= 1 ? static_cast<uint32_t>(to_uptr(iso, args[0])) : 0u;
+  uint64_t arg = args.Length() >= 2 ? static_cast<uint64_t>(to_uptr(iso, args[1])) : 0u;
+  args.GetReturnValue().Set(v8::BigInt::New(iso, m->fn_step(op, arg)));
+}
+
+static void js_b8g_close(const v8::FunctionCallbackInfo<v8::Value> &args) {
+  auto *m = static_cast<B8gFfiMod *>(args.Data().As<v8::External>()->Value(B8G_FFI_TAG));
+  if (m->handle) {
+    m->fn_close();
+    os_dlclose(m->handle);
+    m->handle = 0;
+  }
+}
+
+static void js_ffi_b8g(const v8::FunctionCallbackInfo<v8::Value> &args) {
+  v8::Isolate *iso = args.GetIsolate();
+  v8::Local<v8::Context> ctx = iso->GetCurrentContext();
+  if (args.Length() < 1) { iso->ThrowError(v8_str(iso, "ffi.b8g(dllPath) required")); return; }
+  std::string path = to_std_str(iso, args[0]);
+  uintptr_t h = os_dlopen(path.c_str());
+  if (!h) { iso->ThrowError(v8_str(iso, ("ffi.b8g: cannot open " + path).c_str())); return; }
+
+  auto *m = new B8gFfiMod{
+    h,
+    reinterpret_cast<b8g_mod_info_fn>(os_dlsym(h, "b8g_mod_info")),
+    reinterpret_cast<b8g_mod_init_fn>(os_dlsym(h, "b8g_mod_init")),
+    reinterpret_cast<b8g_mod_step_fn>(os_dlsym(h, "b8g_mod_step")),
+    reinterpret_cast<b8g_mod_close_fn>(os_dlsym(h, "b8g_mod_close")),
+  };
+  if (!m->fn_info || !m->fn_init || !m->fn_step || !m->fn_close) {
+    os_dlclose(h);
+    delete m;
+    iso->ThrowError(v8_str(iso, ("ffi.b8g: missing 4-symbol b8g-stealify-abi exports in " + path).c_str()));
+    return;
+  }
+  v8::Local<v8::External> ext = v8::External::New(iso, m, B8G_FFI_TAG);
+  v8::Local<v8::Object> o = v8::Object::New(iso);
+  o->Set(ctx, v8_str(iso, "info"),  v8::Function::New(ctx, js_b8g_info,  ext).ToLocalChecked()).Check();
+  o->Set(ctx, v8_str(iso, "init"),  v8::Function::New(ctx, js_b8g_init,  ext).ToLocalChecked()).Check();
+  o->Set(ctx, v8_str(iso, "step"),  v8::Function::New(ctx, js_b8g_step,  ext).ToLocalChecked()).Check();
+  o->Set(ctx, v8_str(iso, "close"), v8::Function::New(ctx, js_b8g_close, ext).ToLocalChecked()).Check();
+  args.GetReturnValue().Set(o);
 }
 
 static void setup_globals(v8::Isolate *iso, v8::Local<v8::Context> ctx) {
   v8::Local<v8::Object> global = ctx->Global();
 
-  /* console */
   v8::Local<v8::Object> console_obj = v8::Object::New(iso);
   console_obj->Set(ctx, v8_str(iso, "log"), v8::Function::New(ctx, js_console_log).ToLocalChecked()).Check();
   global->Set(ctx, v8_str(iso, "console"), console_obj).Check();
-
-  /* fs */
-  v8::Local<v8::Object> fs_obj = v8::Object::New(iso);
-  fs_obj->Set(ctx, v8_str(iso, "readText"), v8::Function::New(ctx, js_fs_read_text).ToLocalChecked()).Check();
-  fs_obj->Set(ctx, v8_str(iso, "writeText"), v8::Function::New(ctx, js_fs_write_text).ToLocalChecked()).Check();
-
-  /* stealifyModules */
-  v8::Local<v8::Object> mods_obj = v8::Object::New(iso);
-  v8::Local<v8::Function> fn_load = v8::Function::New(ctx, js_load_module).ToLocalChecked();
-  v8::Local<v8::Function> fn_list = v8::Function::New(ctx, js_list_modules).ToLocalChecked();
-  mods_obj->Set(ctx, v8_str(iso, "load"), fn_load).Check();
-  mods_obj->Set(ctx, v8_str(iso, "list"), fn_list).Check();
-  global->Set(ctx, v8_str(iso, "stealifyModules"), mods_obj).Check();
 
 #if defined(_WIN32)
   const char *os = "win32";
@@ -225,24 +293,16 @@ static void setup_globals(v8::Isolate *iso, v8::Local<v8::Context> ctx) {
   const char *os = "linux";
 #endif
 
-  /* lo */
-  v8::Local<v8::Object> lo_obj = v8::Object::New(iso);
-  lo_obj->Set(ctx, v8_str(iso, "runtime"), v8_str(iso, "b8g-v8")).Check();
-  lo_obj->Set(ctx, v8_str(iso, "v8"), v8_str(iso, v8::V8::GetVersion())).Check();
-  lo_obj->Set(ctx, v8_str(iso, "platform"), v8_str(iso, os)).Check();
-  lo_obj->Set(ctx, v8_str(iso, "abi"), v8_str(iso, "0x33564742")).Check();
-  lo_obj->Set(ctx, v8_str(iso, "fs"), fs_obj).Check();
-  lo_obj->Set(ctx, v8_str(iso, "load"), fn_load).Check();
-  lo_obj->Set(ctx, v8_str(iso, "loadModule"), fn_load).Check();
-  global->Set(ctx, v8_str(iso, "lo"), lo_obj).Check();
-
-  /* host */
-  v8::Local<v8::Object> host_obj = v8::Object::New(iso);
-  host_obj->Set(ctx, v8_str(iso, "origin"), v8_str(iso, "system://local")).Check();
-  host_obj->Set(ctx, v8_str(iso, "platform"), v8_str(iso, os)).Check();
-  host_obj->Set(ctx, v8_str(iso, "fs"), fs_obj).Check();
-  host_obj->Set(ctx, v8_str(iso, "modules"), mods_obj).Check();
-  global->Set(ctx, v8_str(iso, "host"), host_obj).Check();
+  v8::Local<v8::Object> ffi_obj = v8::Object::New(iso);
+  ffi_obj->Set(ctx, v8_str(iso, "open"),     v8::Function::New(ctx, js_ffi_open).ToLocalChecked()).Check();
+  ffi_obj->Set(ctx, v8_str(iso, "sym"),      v8::Function::New(ctx, js_ffi_sym).ToLocalChecked()).Check();
+  ffi_obj->Set(ctx, v8_str(iso, "close"),    v8::Function::New(ctx, js_ffi_close).ToLocalChecked()).Check();
+  ffi_obj->Set(ctx, v8_str(iso, "call"),     v8::Function::New(ctx, js_ffi_call).ToLocalChecked()).Check();
+  ffi_obj->Set(ctx, v8_str(iso, "b8g"),      v8::Function::New(ctx, js_ffi_b8g).ToLocalChecked()).Check();
+  ffi_obj->Set(ctx, v8_str(iso, "v8"),       v8_str(iso, v8::V8::GetVersion())).Check();
+  ffi_obj->Set(ctx, v8_str(iso, "platform"), v8_str(iso, os)).Check();
+  ffi_obj->Set(ctx, v8_str(iso, "abi"),      v8_str(iso, "0x33564742")).Check();
+  global->Set(ctx, v8_str(iso, "ffi"), ffi_obj).Check();
 }
 
 static const b8g_lo_info_t g_info = {
@@ -351,13 +411,11 @@ const winLibs = loPlatform === 'win32'
   ? [v8Monolith, '-lwinmm', '-ldbghelp', '-ladvapi32', '-lbcrypt', '-lshell32', '-luser32', '-lws2_32']
   : [v8Monolith, '-lpthread', '-ldl'];
 
-const extraInc = [loFs.join(HERE, 'include')];
-
 export const b8gV8Build = defineBuild({
   name: 'b8g-v8',
   lang: 'cpp20',
   emitSource: emitB8gV8Cpp20,
-  extraIncludeDirs: extraInc,
+  extraIncludeDirs: [loFs.join(HERE, 'include')],
   extraFlags: [
     '-DV8_COMPRESS_POINTERS',
     '-DV8_TYPED_ARRAY_MAX_SIZE_IN_HEAP=64',
