@@ -2118,6 +2118,44 @@ static EsVal native_sys_write_file(B8gEsVm *vm, EsVal this_val, int argc, EsVal 
     return val_bool(true);
 }
 
+static EsVal native_stealify_modules_load(B8gEsVm *vm, EsVal this_val, int argc, EsVal *argv) {
+    (void)this_val;
+    if (argc < 1) {
+        vm_error(vm, "stealifyModules.load requires (name)");
+        return val_undef();
+    }
+    EsStr *name = val_to_str(vm, argv[0]);
+    if (!name) return val_undef();
+    EsBinding *lo_b = env_lookup(vm->global_env, "lo");
+    if (lo_b && lo_b->val.kind == VAL_OBJ) {
+        if (strcmp(name->data, "fs") == 0) {
+            EsVal fs_val;
+            if (obj_get(lo_b->val.as.o, "fs", &fs_val)) return fs_val;
+        }
+        if (strcmp(name->data, "platform") == 0) {
+            EsObj *p = new_obj(vm);
+            obj_set(vm, p, "os", native_sys_platform(vm, val_undef(), 0, NULL));
+            obj_set(vm, p, "runtime", val_str(new_str(vm, "b8g-es")));
+            return val_obj(p);
+        }
+    }
+    EsBinding *sys_b = env_lookup(vm->global_env, "sys");
+    if (strcmp(name->data, "sys") == 0 && sys_b) {
+        return sys_b->val;
+    }
+    vm_error(vm, "stealifyModules.load: unknown module '%s'", name->data);
+    return val_undef();
+}
+
+static EsVal native_stealify_modules_list(B8gEsVm *vm, EsVal this_val, int argc, EsVal *argv) {
+    (void)this_val; (void)argc; (void)argv;
+    EsArr *arr = new_arr(vm, 4);
+    arr_push(vm, arr, val_str(new_str(vm, "fs")));
+    arr_push(vm, arr, val_str(new_str(vm, "platform")));
+    arr_push(vm, arr, val_str(new_str(vm, "sys")));
+    return val_arr(arr);
+}
+
 /* =========================================================================
  * Public C11 API
  * ========================================================================= */
@@ -2142,6 +2180,44 @@ B8gEsVm *b8g_es_create(void) {
     obj_set(vm, sys_obj, "readFile", val_native(native_sys_read_file));
     obj_set(vm, sys_obj, "writeFile", val_native(native_sys_write_file));
     env_define(vm, vm->global_env, "sys", val_obj(sys_obj), true);
+
+    /* stealifyModules */
+    EsObj *mods_obj = new_obj(vm);
+    obj_set(vm, mods_obj, "load", val_native(native_stealify_modules_load));
+    obj_set(vm, mods_obj, "list", val_native(native_stealify_modules_list));
+    env_define(vm, vm->global_env, "stealifyModules", val_obj(mods_obj), true);
+
+    /* lo (low-level native primitives) */
+    EsObj *fs_obj = new_obj(vm);
+    obj_set(vm, fs_obj, "readText", val_native(native_sys_read_file));
+    obj_set(vm, fs_obj, "writeText", val_native(native_sys_write_file));
+    EsObj *lo_obj = new_obj(vm);
+    obj_set(vm, lo_obj, "runtime", val_str(new_str(vm, "b8g-es")));
+    obj_set(vm, lo_obj, "platform", native_sys_platform(vm, val_undef(), 0, NULL));
+    obj_set(vm, lo_obj, "abi", val_str(new_str(vm, "0x33564742")));
+    obj_set(vm, lo_obj, "clockNs", val_native(native_sys_clock_ns));
+    obj_set(vm, lo_obj, "fs", val_obj(fs_obj));
+    obj_set(vm, lo_obj, "load", val_native(native_stealify_modules_load));
+    env_define(vm, vm->global_env, "lo", val_obj(lo_obj), true);
+
+    /* host (high-level OCap host surface) */
+    EsObj *host_obj = new_obj(vm);
+    obj_set(vm, host_obj, "origin", val_str(new_str(vm, "system://local")));
+    obj_set(vm, host_obj, "platform", native_sys_platform(vm, val_undef(), 0, NULL));
+    obj_set(vm, host_obj, "fs", val_obj(fs_obj));
+    obj_set(vm, host_obj, "modules", val_obj(mods_obj));
+    env_define(vm, vm->global_env, "host", val_obj(host_obj), true);
+
+    /* globalThis */
+    EsObj *global_obj = new_obj(vm);
+    obj_set(vm, global_obj, "console", val_obj(console_obj));
+    obj_set(vm, global_obj, "Uint8Array", val_native(native_uint8array));
+    obj_set(vm, global_obj, "sys", val_obj(sys_obj));
+    obj_set(vm, global_obj, "lo", val_obj(lo_obj));
+    obj_set(vm, global_obj, "host", val_obj(host_obj));
+    obj_set(vm, global_obj, "stealifyModules", val_obj(mods_obj));
+    obj_set(vm, global_obj, "globalThis", val_obj(global_obj));
+    env_define(vm, vm->global_env, "globalThis", val_obj(global_obj), true);
 
     return vm;
 }
