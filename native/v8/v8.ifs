@@ -1,0 +1,35 @@
+--- !ifs-v1
+IfsVersion: 3.0
+SoName: v8.so
+Target: x86_64-unknown-linux-gnu
+Symbols:
+  - { Name: _register_v8, Type: Func }
+  - { Name: v8_async_callback, Type: Func }
+  - { Name: v8_cached_data_version_tag, Type: Func }
+  - { Name: v8_callback, Type: Func }
+  - { Name: v8_context_size, Type: Func }
+  - { Name: v8_create_isolate, Type: Func }
+  - { Name: v8_create_isolate_context, Type: Func }
+  - { Name: v8_destroy_isolate_context, Type: Func }
+  - { Name: v8_fastcall, Type: Func }
+  - { Name: v8_get_external_references, Type: Func }
+  - { Name: v8_get_heap_space_statistics, Type: Func }
+  - { Name: v8_get_heap_statistics, Type: Func }
+  - { Name: v8_main, Type: Func }
+  - { Name: v8_register_external_reference, Type: Func }
+  - { Name: v8_request_garbage_collection, Type: Func }
+  - { Name: v8_set_flags_from_string, Type: Func }
+  - { Name: v8_setup, Type: Func }
+  - { Name: v8_shutdown, Type: Func }
+  - { Name: v8_snapshot_branch, Type: Func }
+  - { Name: v8_snapshot_capture_hot, Type: Func }
+  - { Name: v8_snapshot_create, Type: Func }
+  - { Name: v8_snapshot_create_from_file, Type: Func }
+  - { Name: v8_snapshot_free, Type: Func }
+  - { Name: v8_snapshot_hash, Type: Func }
+  - { Name: v8_snapshot_is_valid, Type: Func }
+  - { Name: v8_snapshot_load_file, Type: Func }
+  - { Name: v8_snapshot_save_file, Type: Func }
+  - { Name: v8_start_isolate, Type: Func }
+  - { Name: v8_write_heap_snapshot, Type: Func }
+...

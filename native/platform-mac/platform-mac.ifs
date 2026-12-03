@@ -1,0 +1,52 @@
+--- !ifs-v1
+IfsVersion: 3.0
+SoName: platform-mac.so
+Target: x86_64-unknown-linux-gnu
+Symbols:
+  - { Name: _NSGetExecutablePath, Type: Func }
+  - { Name: _register_platform_mac, Type: Func }
+  - { Name: access, Type: Func }
+  - { Name: calloc, Type: Func }
+  - { Name: chdir, Type: Func }
+  - { Name: clock_gettime, Type: Func }
+  - { Name: close, Type: Func }
+  - { Name: closedir, Type: Func }
+  - { Name: dlclose, Type: Func }
+  - { Name: dlerror, Type: Func }
+  - { Name: dlopen, Type: Func }
+  - { Name: dlsym, Type: Func }
+  - { Name: exit, Type: Func }
+  - { Name: fcntl, Type: Func }
+  - { Name: free, Type: Func }
+  - { Name: fstat, Type: Func }
+  - { Name: ftruncate, Type: Func }
+  - { Name: getcwd, Type: Func }
+  - { Name: getpid, Type: Func }
+  - { Name: getppid, Type: Func }
+  - { Name: kevent, Type: Func }
+  - { Name: kill, Type: Func }
+  - { Name: kqueue, Type: Func }
+  - { Name: lseek, Type: Func }
+  - { Name: lstat, Type: Func }
+  - { Name: mach_task_self, Type: Func }
+  - { Name: malloc, Type: Func }
+  - { Name: mkdir, Type: Func }
+  - { Name: mmap, Type: Func }
+  - { Name: mprotect, Type: Func }
+  - { Name: msync, Type: Func }
+  - { Name: munmap, Type: Func }
+  - { Name: open, Type: Func }
+  - { Name: opendir, Type: Func }
+  - { Name: read, Type: Func }
+  - { Name: readdir, Type: Func }
+  - { Name: readlink, Type: Func }
+  - { Name: realloc, Type: Func }
+  - { Name: rename, Type: Func }
+  - { Name: rmdir, Type: Func }
+  - { Name: stat, Type: Func }
+  - { Name: task_info, Type: Func }
+  - { Name: unlink, Type: Func }
+  - { Name: usleep, Type: Func }
+  - { Name: waitpid, Type: Func }
+  - { Name: write, Type: Func }
+...

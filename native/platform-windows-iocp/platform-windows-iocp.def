@@ -1,0 +1,11 @@
+LIBRARY platform_windows_iocp
+EXPORTS
+  win_iocp_create
+  win_iocp_associate
+  win_iocp_post
+  win_iocp_get
+  win_iocp_get_ex
+  _register_platform_windows_iocp
+  _register_iocp
+  _register_win_iocp
+

@@ -1,0 +1,18 @@
+--- !ifs-v1
+IfsVersion: 3.0
+SoName: wireguard.so
+Target: x86_64-unknown-linux-gnu
+Symbols:
+  - { Name: _register_wireguard, Type: Func }
+  - { Name: wg_add_device, Type: Func }
+  - { Name: wg_del_device, Type: Func }
+  - { Name: wg_free_device, Type: Func }
+  - { Name: wg_generate_preshared_key, Type: Func }
+  - { Name: wg_generate_private_key, Type: Func }
+  - { Name: wg_generate_public_key, Type: Func }
+  - { Name: wg_get_device, Type: Func }
+  - { Name: wg_key_from_base64, Type: Func }
+  - { Name: wg_key_to_base64, Type: Func }
+  - { Name: wg_list_device_names, Type: Func }
+  - { Name: wg_set_device, Type: Func }
+...

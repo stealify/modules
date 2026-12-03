@@ -1,0 +1,14 @@
+LIBRARY wireguard
+EXPORTS
+  _register_wireguard
+  wg_add_device
+  wg_del_device
+  wg_free_device
+  wg_generate_preshared_key
+  wg_generate_private_key
+  wg_generate_public_key
+  wg_get_device
+  wg_key_from_base64
+  wg_key_to_base64
+  wg_list_device_names
+  wg_set_device

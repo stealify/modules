@@ -1,0 +1,6 @@
+LIBRARY fsmount
+EXPORTS
+  _register_fsmount
+  mount
+  umount
+  umount2

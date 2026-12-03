@@ -1,0 +1,22 @@
+LIBRARY scheduler
+EXPORTS
+  _register_module
+  scheduler_capture_hot_snapshot
+  scheduler_context_teardown
+  scheduler_cpu_count
+  scheduler_create
+  scheduler_destroy
+  scheduler_dispatch
+  scheduler_get_telemetry
+  scheduler_send_git_flush
+  scheduler_send_git_pkt_line
+  scheduler_send_mysql_error
+  scheduler_send_mysql_ok
+  scheduler_send_response
+  scheduler_set_git_handler
+  scheduler_set_http_handler
+  scheduler_set_mysql_handler
+  scheduler_snapshot_create
+  scheduler_snapshot_load
+  scheduler_start
+  scheduler_stop

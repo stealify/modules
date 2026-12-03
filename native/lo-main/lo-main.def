@@ -1,0 +1,5 @@
+LIBRARY lo-main
+EXPORTS
+  _register_module
+  lo_main
+  lo_main_run

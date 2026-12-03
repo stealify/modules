@@ -1,0 +1,31 @@
+--- !ifs-v1
+IfsVersion: 3.0
+SoName: system.so
+Target: x86_64-unknown-linux-gnu
+Symbols:
+  - { Name: _register_system, Type: Func }
+  - { Name: calloc, Type: Func }
+  - { Name: execvp, Type: Func }
+  - { Name: exit, Type: Func }
+  - { Name: fork, Type: Func }
+  - { Name: free, Type: Func }
+  - { Name: getcwd, Type: Func }
+  - { Name: getenv, Type: Func }
+  - { Name: getpid, Type: Func }
+  - { Name: getrlimit, Type: Func }
+  - { Name: getrusage, Type: Func }
+  - { Name: kill, Type: Func }
+  - { Name: memcpy, Type: Func }
+  - { Name: memmove, Type: Func }
+  - { Name: mmap, Type: Func }
+  - { Name: mprotect, Type: Func }
+  - { Name: munmap, Type: Func }
+  - { Name: readlink, Type: Func }
+  - { Name: setrlimit, Type: Func }
+  - { Name: sleep, Type: Func }
+  - { Name: strerror_r, Type: Func }
+  - { Name: sysconf, Type: Func }
+  - { Name: times, Type: Func }
+  - { Name: usleep, Type: Func }
+  - { Name: waitpid, Type: Func }
+...

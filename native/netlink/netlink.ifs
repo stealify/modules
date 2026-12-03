@@ -1,0 +1,10 @@
+--- !ifs-v1
+IfsVersion: 3.0
+SoName: netlink.so
+Target: x86_64-unknown-linux-gnu
+Symbols:
+  - { Name: _register_netlink, Type: Func }
+  - { Name: device_down, Type: Func }
+  - { Name: device_up, Type: Func }
+  - { Name: set_address, Type: Func }
+...

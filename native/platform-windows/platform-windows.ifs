@@ -1,0 +1,67 @@
+--- !ifs-v1
+IfsVersion: 3.0
+SoName: platform-windows.so
+Target: x86_64-unknown-linux-gnu
+Symbols:
+  - { Name: _close, Type: Func }
+  - { Name: _isatty, Type: Func }
+  - { Name: _lseek, Type: Func }
+  - { Name: _open, Type: Func }
+  - { Name: _putenv_s, Type: Func }
+  - { Name: _read, Type: Func }
+  - { Name: _register_platform_windows, Type: Func }
+  - { Name: _write, Type: Func }
+  - { Name: calloc, Type: Func }
+  - { Name: DeleteFileA, Type: Func }
+  - { Name: ExitProcess, Type: Func }
+  - { Name: free, Type: Func }
+  - { Name: GetConsoleMode, Type: Func }
+  - { Name: GetCurrentProcess, Type: Func }
+  - { Name: GetCurrentProcessId, Type: Func }
+  - { Name: getenv, Type: Func }
+  - { Name: GetFileAttributesA, Type: Func }
+  - { Name: GetLastError, Type: Func }
+  - { Name: GetStdHandle, Type: Func }
+  - { Name: malloc, Type: Func }
+  - { Name: memcpy, Type: Func }
+  - { Name: memmove, Type: Func }
+  - { Name: memset, Type: Func }
+  - { Name: QueryPerformanceCounter, Type: Func }
+  - { Name: QueryPerformanceFrequency, Type: Func }
+  - { Name: realloc, Type: Func }
+  - { Name: RemoveDirectoryA, Type: Func }
+  - { Name: SetConsoleMode, Type: Func }
+  - { Name: SetCurrentDirectoryA, Type: Func }
+  - { Name: Sleep, Type: Func }
+  - { Name: VirtualAlloc, Type: Func }
+  - { Name: VirtualFree, Type: Func }
+  - { Name: VirtualProtect, Type: Func }
+  - { Name: win_close_handle, Type: Func }
+  - { Name: win_copy_file, Type: Func }
+  - { Name: win_create_directory, Type: Func }
+  - { Name: win_create_file, Type: Func }
+  - { Name: win_create_process, Type: Func }
+  - { Name: win_create_thread, Type: Func }
+  - { Name: win_dlclose, Type: Func }
+  - { Name: win_dlopen, Type: Func }
+  - { Name: win_dlsym, Type: Func }
+  - { Name: win_free_library, Type: Func }
+  - { Name: win_get_file_attributes_ex, Type: Func }
+  - { Name: win_get_file_size, Type: Func }
+  - { Name: win_get_file_type, Type: Func }
+  - { Name: win_get_proc_address, Type: Func }
+  - { Name: win_get_process_memory_info, Type: Func }
+  - { Name: win_iocp_associate, Type: Func }
+  - { Name: win_iocp_create, Type: Func }
+  - { Name: win_iocp_get, Type: Func }
+  - { Name: win_iocp_get_ex, Type: Func }
+  - { Name: win_iocp_post, Type: Func }
+  - { Name: win_load_library, Type: Func }
+  - { Name: win_mmap_file, Type: Func }
+  - { Name: win_move_file, Type: Func }
+  - { Name: win_munmap_file, Type: Func }
+  - { Name: win_read_file, Type: Func }
+  - { Name: win_set_file_time, Type: Func }
+  - { Name: win_wait_for_single_object, Type: Func }
+  - { Name: win_write_file, Type: Func }
+...
