@@ -33,7 +33,7 @@ struct stealify_cc_arena_t {
   uint32_t magic;
   uint32_t status;
   uint32_t mode;    /* 0 = shared (.dll/.so), 1 = exe */
-  uint32_t lang;    /* 0 = c11, 1 = cpp20 */
+  uint32_t lang;    /* 0 = c11, 1 = cpp20, 2 = asm (Intel-syntax x86_64/arm64) */
   uint32_t src_len;
   uint32_t log_len;
   uint32_t reserved[2];
@@ -81,7 +81,7 @@ static std::string resolve_compiler(const char *override_path) {
 static int run_compile(stealify_cc_arena_t *a) {
   char tmp_dir[MAX_PATH]{};
   GetTempPathA(MAX_PATH, tmp_dir);
-  std::string ext = (a->lang == 1) ? ".cc" : ".c";
+  std::string ext = (a->lang == 2) ? ".S" : ((a->lang == 1) ? ".cc" : ".c");
   std::string tmp_src = std::string(tmp_dir) + "stealify-unit-" + std::to_string(GetCurrentProcessId()) + ext;
   {
     std::ofstream ofs(tmp_src, std::ios::binary);
@@ -94,7 +94,13 @@ static int run_compile(stealify_cc_arena_t *a) {
 
   std::string cc = resolve_compiler(a->compiler_path);
   std::string cmd = "\"" + cc + "\" ";
-  cmd += (a->lang == 1) ? "-std=c++20 -fno-exceptions -fno-rtti -O2 " : "-std=c11 -O2 ";
+  if (a->lang == 2) {
+    cmd += "-x assembler-with-cpp ";
+  } else if (a->lang == 1) {
+    cmd += "-std=c++20 -fno-exceptions -fno-rtti -O2 ";
+  } else {
+    cmd += "-std=c11 -O2 ";
+  }
   if (a->mode == 0) cmd += "-shared -DB8G_SHARED ";
   if (a->extra_flags[0]) { cmd += a->extra_flags; cmd += " "; }
   cmd += "\"" + tmp_src + "\" -o \"" + std::string(a->out_path) + "\"";
