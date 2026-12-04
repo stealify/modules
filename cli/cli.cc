@@ -21,6 +21,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 
 #if defined(_WIN32)
   #define WIN32_LEAN_AND_MEAN
@@ -341,18 +342,72 @@ static std::string strip_erasable_ts(const std::string &src) {
   return out;
 }
 
-static int run_file(const std::string &path) {
+static std::string dirname_of(const std::string &p) {
+  auto pos = p.find_last_of("\\/");
+  return pos == std::string::npos ? "." : p.substr(0, pos);
+}
+
+static std::string join_rel(const std::string &base_dir, const std::string &rel) {
+  std::string joined = base_dir + PATH_SEP + rel;
+#if defined(_WIN32)
+  char full[MAX_PATH]{};
+  if (GetFullPathNameA(joined.c_str(), MAX_PATH, full, nullptr) > 0) return std::string(full);
+#endif
+  return joined;
+}
+
+static std::string load_with_imports(const std::string &path, std::unordered_set<std::string> &seen) {
+  std::string canon = join_rel(".", path);
+  if (!seen.insert(canon).second) return {};
   std::ifstream ifs(path, std::ios::binary);
-  if (!ifs) {
+  if (!ifs) return {};
+  std::ostringstream ss;
+  ss << ifs.rdbuf();
+  std::string raw = ss.str();
+  if (ends_with(path, ".ts") || ends_with(path, ".mts")) {
+    raw = strip_erasable_ts(raw);
+  }
+  std::string dir = dirname_of(path);
+  std::string preamble;
+  std::string body;
+  std::istringstream lines(raw);
+  std::string line;
+  while (std::getline(lines, line)) {
+    std::string trimmed = line;
+    size_t s = trimmed.find_first_not_of(" \t\r");
+    if (s != std::string::npos) trimmed = trimmed.substr(s);
+    if (trimmed.rfind("import ", 0) == 0) {
+      size_t from_pos = trimmed.find(" from ");
+      if (from_pos != std::string::npos) {
+        size_t q1 = trimmed.find_first_of("'\"", from_pos + 6);
+        if (q1 != std::string::npos) {
+          char q = trimmed[q1];
+          size_t q2 = trimmed.find(q, q1 + 1);
+          if (q2 != std::string::npos) {
+            std::string spec = trimmed.substr(q1 + 1, q2 - q1 - 1);
+            if (!spec.empty() && spec[0] == '.') {
+              preamble += load_with_imports(join_rel(dir, spec), seen);
+              preamble += "\n";
+              body += "\n";
+              continue;
+            }
+          }
+        }
+      }
+    }
+    body += line;
+    body += "\n";
+  }
+  return preamble + body;
+}
+
+static int run_file(const std::string &path) {
+  if (!file_exists(path)) {
     std::fprintf(stderr, "[stealify] FAIL: cannot read %s\n", path.c_str());
     return 1;
   }
-  std::ostringstream ss;
-  ss << ifs.rdbuf();
-  std::string src = ss.str();
-  if (ends_with(path, ".ts") || ends_with(path, ".mts")) {
-    src = strip_erasable_ts(src);
-  }
+  std::unordered_set<std::string> seen;
+  std::string src = load_with_imports(path, seen);
   V8FfiRuntime rt;
   if (!rt.open()) {
     std::fprintf(stderr, "[stealify] FAIL: b8g-v8.dll not found next to stealify.exe\n");
