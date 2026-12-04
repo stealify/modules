@@ -1,6 +1,0 @@
-LIBRARY netlink
-EXPORTS
-  _register_netlink
-  device_down
-  device_up
-  set_address

@@ -66,6 +66,87 @@ const gpuDll = compileNative({
   src: '#include "native/gpu/gpu.cc"\n',
 });
 
+/* 3b. Build & live-verify clean 4-symbol OS modules (fs, proc, io, net) */
+const fsDll = compileNative({
+  outPath: 'out/stealify-fs.dll',
+  mode: 0,
+  lang: 1,
+  flags: '-I' + ABI_INC + ' -I.',
+  src: '#include "native/fs/fs.cc"\n',
+});
+const procDll = compileNative({
+  outPath: 'out/stealify-proc.dll',
+  mode: 0,
+  lang: 1,
+  flags: '-I' + ABI_INC + ' -I.',
+  src: '#include "native/proc/proc.cc"\n',
+});
+const ioDll = compileNative({
+  outPath: 'out/stealify-io.dll',
+  mode: 0,
+  lang: 1,
+  flags: '-I' + ABI_INC + ' -I.',
+  src: '#include "native/io/io.cc"\n',
+});
+const netDll = compileNative({
+  outPath: 'out/stealify-net.dll',
+  mode: 0,
+  lang: 1,
+  flags: '-I' + ABI_INC + ' -I. -lws2_32',
+  src: '#include "native/net/net.cc"\n',
+});
+
+/* Live selftests for fs, proc, io, net */
+const fsMod = ffi.b8g('out/stealify-fs.dll');
+const fsAb = new ArrayBuffer(fsMod.info().arenaMinBytes);
+const fsDv = new DataView(fsAb);
+const fsB = new Uint8Array(fsAb);
+fsMod.init(fsAb);
+const fsPath = 'out/fs-selftest.txt';
+for (let i = 0; i < fsPath.length; i++) fsB[32 + i] = fsPath.charCodeAt(i);
+fsB[32 + fsPath.length] = 0;
+const fsPayload = 'B8G_FS_OK';
+for (let i = 0; i < fsPayload.length; i++) fsB[1056 + i] = fsPayload.charCodeAt(i);
+fsDv.setUint32(20, fsPayload.length, true);
+const fsWr = Number(fsMod.step(3, 0n));
+const fsRd = Number(fsMod.step(2, 0n));
+fsMod.step(5, 0n);
+fsMod.close();
+
+const procMod = ffi.b8g('out/stealify-proc.dll');
+const procAb = new ArrayBuffer(procMod.info().arenaMinBytes);
+const procDv = new DataView(procAb);
+procMod.init(procAb);
+procMod.step(1, 0n);
+const hostCpus = procDv.getUint32(12, true);
+procMod.close();
+
+const ioMod = ffi.b8g('out/stealify-io.dll');
+const ioAb = new ArrayBuffer(ioMod.info().arenaMinBytes);
+const ioDv = new DataView(ioAb);
+ioMod.init(ioAb);
+ioMod.step(1, 0n);
+ioMod.step(2, 0x42n);
+ioDv.setUint32(12, 50, true);
+const ioReady = Number(ioMod.step(3, 0n));
+const ioKey = Number(ioDv.getBigUint64(32, true));
+ioMod.close();
+
+const netMod = ffi.b8g('out/stealify-net.dll');
+const netAb = new ArrayBuffer(netMod.info().arenaMinBytes);
+const netDv = new DataView(netAb);
+const netB = new Uint8Array(netAb);
+netMod.init(netAb);
+const udpMsg = 'B8G_UDP_OK';
+for (let i = 0; i < udpMsg.length; i++) netB[288 + i] = udpMsg.charCodeAt(i);
+netDv.setUint32(16, udpMsg.length, true);
+const udpEchoBytes = Number(netMod.step(6, 0n));
+netMod.close();
+
+if (fsWr !== fsPayload.length || fsRd !== fsPayload.length || hostCpus < 1 || ioReady !== 1 || ioKey !== 0x42 || udpEchoBytes !== udpMsg.length) {
+  throw new Error('OS modules selftest failed: ' + JSON.stringify({ fsWr, fsRd, hostCpus, ioReady, ioKey, udpEchoBytes }));
+}
+
 /* 4. Build all 5 modular kernel targets */
 const hostDll = hostKernelAsm.compile(CC_DLL, {
   mode: 0,
@@ -135,6 +216,10 @@ JSON.stringify({
     ccDll.outPath,
     dispDll.outPath,
     gpuDll.outPath,
+    fsDll.outPath,
+    procDll.outPath,
+    ioDll.outPath,
+    netDll.outPath,
     hostDll.outPath,
     uefiEfi.outPath,
     mbrBin.outPath,
@@ -143,6 +228,7 @@ JSON.stringify({
   ],
   verified: {
     monitors: monitorCount,
+    osModules: { fsBytes: fsRd, hostCpus, iocpKey: '0x' + ioKey.toString(16), udpEchoBytes },
     hypervIdtLoaded: idtLoaded,
     guestRing0Result: guestRing0Res,
     guestGpuCmds,
