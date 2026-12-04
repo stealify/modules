@@ -11,11 +11,11 @@
  *   5. `out/b8g-kernel-asm.dll` + `BOOTX64.EFI` + `b8g-mbr.bin` + `b8g-stage2-64.bin` + `b8g-whp-boot.dll`
  */
 import { compileNative } from './native/compiler/cc.mts';
-import { hostKernelAsm } from './kernel/modules/host/host-dll.mts';
-import { uefiBootAsm } from './kernel/modules/boot/uefi-x64.mts';
-import { mbrBootAsm } from './kernel/modules/boot/mbr-16-to-64.mts';
-import { stage2Lm64Asm } from './kernel/modules/boot/stage2-64.mts';
-import { buildWhpRunner } from './kernel/modules/hyperv/whp-runner.mts';
+import { hostKernelAsm } from '../stealify/src/boot/host-dll.mts';
+import { uefiBootAsm } from '../stealify/src/boot/uefi-x64.mts';
+import { mbrBootAsm } from '../stealify/src/boot/mbr-16-to-64.mts';
+import { stage2Lm64Asm } from '../stealify/src/boot/stage2-64.mts';
+import { buildWhpRunner } from '../stealify/src/boot/whp-runner.mts';
 
 const ABI_INC = '../stealify/abi';
 const CC_DLL = 'stealify-cc.dll';
