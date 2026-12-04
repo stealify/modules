@@ -142,6 +142,205 @@ struct V8FfiRuntime {
   }
 };
 
+static bool ends_with(const std::string &s, const char *suf) {
+  size_t sl = std::strlen(suf);
+  return s.size() >= sl && s.compare(s.size() - sl, sl, suf) == 0;
+}
+
+/* Lightweight erasable-TypeScript stripper for .ts / .mts files.
+ * Preserves strings, comments, and template literals (`asm\`...\``) verbatim. */
+static std::string strip_erasable_ts(const std::string &src) {
+  std::string out;
+  out.reserve(src.size());
+  const size_t n = src.size();
+  size_t i = 0;
+
+  auto is_id = [](char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           (c >= '0' && c <= '9') || c == '_' || c == '$';
+  };
+  auto match_kw = [&](size_t pos, const char *kw) -> bool {
+    size_t kl = std::strlen(kw);
+    if (pos + kl > n || src.compare(pos, kl, kw) != 0) return false;
+    if (pos > 0 && is_id(src[pos - 1])) return false;
+    if (pos + kl < n && is_id(src[pos + kl])) return false;
+    return true;
+  };
+  auto skip_ws = [&](size_t &p) {
+    while (p < n && (src[p] == ' ' || src[p] == '\t' || src[p] == '\r' || src[p] == '\n')) {
+      if (src[p] == '\n') out.push_back('\n');
+      p++;
+    }
+  };
+  auto skip_type_expr = [&](size_t &p) {
+    int angle = 0, paren = 0, brace = 0, brack = 0;
+    while (p < n) {
+      char c = src[p];
+      if (c == '<') angle++;
+      else if (c == '>' && angle > 0) angle--;
+      else if (c == '(') paren++;
+      else if (c == ')') { if (paren == 0 && angle == 0 && brace == 0 && brack == 0) break; if (paren > 0) paren--; }
+      else if (c == '{') { if (angle == 0 && paren == 0 && brace == 0 && brack == 0) break; brace++; }
+      else if (c == '}') { if (brace == 0 && angle == 0 && paren == 0 && brack == 0) break; if (brace > 0) brace--; }
+      else if (c == '[') brack++;
+      else if (c == ']') { if (brack == 0) break; brack--; }
+      else if (angle == 0 && paren == 0 && brace == 0 && brack == 0 &&
+               (c == '=' || c == ',' || c == ';' || c == '\n')) break;
+      if (c == '\n') out.push_back('\n');
+      p++;
+    }
+  };
+
+  int brace_depth = 0;
+  int paren_depth = 0;
+  std::string opener_stack;
+  bool in_decl_head = false; /* after const/let/var/function/class field modifier */
+
+  while (i < n) {
+    char c = src[i];
+    /* Line comment */
+    if (c == '/' && i + 1 < n && src[i + 1] == '/') {
+      while (i < n && src[i] != '\n') out.push_back(src[i++]);
+      continue;
+    }
+    /* Block comment */
+    if (c == '/' && i + 1 < n && src[i + 1] == '*') {
+      out.push_back(src[i++]); out.push_back(src[i++]);
+      while (i < n) {
+        if (src[i] == '*' && i + 1 < n && src[i + 1] == '/') {
+          out.push_back(src[i++]); out.push_back(src[i++]); break;
+        }
+        out.push_back(src[i++]);
+      }
+      continue;
+    }
+    /* Single/double-quoted string */
+    if (c == '\'' || c == '"') {
+      char q = c;
+      out.push_back(src[i++]);
+      while (i < n) {
+        char sc = src[i++];
+        out.push_back(sc);
+        if (sc == '\\' && i < n) out.push_back(src[i++]);
+        else if (sc == q) break;
+      }
+      continue;
+    }
+    /* Template literal (preserves asm`...` verbatim!) */
+    if (c == '`') {
+      out.push_back(src[i++]);
+      while (i < n) {
+        char tc = src[i++];
+        out.push_back(tc);
+        if (tc == '\\' && i < n) out.push_back(src[i++]);
+        else if (tc == '`') break;
+      }
+      continue;
+    }
+
+    /* Strip `export ` keyword so .ts/.mts runs directly as a V8 script */
+    if (brace_depth == 0 && match_kw(i, "export")) {
+      i += 6;
+      continue;
+    }
+    /* Strip top-level `interface Name { ... }` */
+    if (brace_depth == 0 && match_kw(i, "interface")) {
+      while (i < n && src[i] != '{') { if (src[i] == '\n') out.push_back('\n'); i++; }
+      if (i < n && src[i] == '{') {
+        int d = 1; i++;
+        while (i < n && d > 0) {
+          if (src[i] == '{') d++;
+          else if (src[i] == '}') d--;
+          if (src[i] == '\n') out.push_back('\n');
+          i++;
+        }
+      }
+      continue;
+    }
+    /* Strip top-level `type Name = ...;` */
+    if (brace_depth == 0 && match_kw(i, "type")) {
+      size_t p = i + 4;
+      while (p < n && (src[p] == ' ' || src[p] == '\t')) p++;
+      if (p < n && is_id(src[p])) {
+        while (i < n && src[i] != ';' && src[i] != '\n') i++;
+        if (i < n && src[i] == ';') i++;
+        continue;
+      }
+    }
+    /* Strip `readonly ` / `private ` / `public ` / `protected ` and mark field decl */
+    if (match_kw(i, "readonly")) { i += 8; in_decl_head = true; continue; }
+    if (match_kw(i, "private")) { i += 7; in_decl_head = true; continue; }
+    if (match_kw(i, "public")) { i += 6; in_decl_head = true; continue; }
+    if (match_kw(i, "protected")) { i += 9; in_decl_head = true; continue; }
+
+    /* Track declaration heads for safe `: Type` stripping */
+    if (match_kw(i, "const") || match_kw(i, "let") || match_kw(i, "var") || match_kw(i, "function")) {
+      in_decl_head = true;
+    }
+    if (c == '(') { paren_depth++; opener_stack.push_back('('); }
+    else if (c == ')') {
+      if (paren_depth > 0) paren_depth--;
+      if (!opener_stack.empty() && opener_stack.back() == '(') opener_stack.pop_back();
+      out.push_back(src[i++]);
+      /* Strip function return type `): RetType {` or `): { a: T } {` or `): RetType =>` */
+      size_t p = i;
+      while (p < n && (src[p] == ' ' || src[p] == '\t')) p++;
+      if (p < n && src[p] == ':') {
+        p++;
+        while (p < n && (src[p] == ' ' || src[p] == '\t')) p++;
+        if (p < n && src[p] == '{') {
+          int d = 1; p++;
+          while (p < n && d > 0) {
+            if (src[p] == '{') d++;
+            else if (src[p] == '}') d--;
+            if (src[p] == '\n') out.push_back('\n');
+            p++;
+          }
+        }
+        skip_type_expr(p);
+        i = p;
+      }
+      continue;
+    } else if (c == '{') { brace_depth++; opener_stack.push_back('{'); in_decl_head = false; }
+    else if (c == '}') {
+      if (brace_depth > 0) brace_depth--;
+      if (!opener_stack.empty() && opener_stack.back() == '{') opener_stack.pop_back();
+    }
+    else if (c == '=' || c == ';') { in_decl_head = false; }
+
+    /* Strip `: Type` inside parameter lists (top of opener_stack == '(') or decl heads */
+    bool in_param_list = !opener_stack.empty() && opener_stack.back() == '(';
+    if (c == ':' && (in_param_list || in_decl_head)) {
+      size_t p = i + 1;
+      while (p < n && (src[p] == ' ' || src[p] == '\t')) p++;
+      if (p < n && (is_id(src[p]) || src[p] == '{' || src[p] == '(' || src[p] == '[')) {
+        size_t b = i;
+        while (b > 0 && (src[b - 1] == ' ' || src[b - 1] == '\t')) b--;
+        bool prev_ok = (b > 0 && (is_id(src[b - 1]) || src[b - 1] == '?'));
+        if (prev_ok) {
+          i++;
+          skip_type_expr(i);
+          continue;
+        }
+      }
+    }
+
+    /* Strip `as Type` assertions */
+    if (match_kw(i, "as")) {
+      size_t p = i + 2;
+      while (p < n && (src[p] == ' ' || src[p] == '\t')) p++;
+      if (p < n && is_id(src[p])) {
+        i = p;
+        skip_type_expr(i);
+        continue;
+      }
+    }
+
+    out.push_back(src[i++]);
+  }
+  return out;
+}
+
 static int run_file(const std::string &path) {
   std::ifstream ifs(path, std::ios::binary);
   if (!ifs) {
@@ -150,12 +349,16 @@ static int run_file(const std::string &path) {
   }
   std::ostringstream ss;
   ss << ifs.rdbuf();
+  std::string src = ss.str();
+  if (ends_with(path, ".ts") || ends_with(path, ".mts")) {
+    src = strip_erasable_ts(src);
+  }
   V8FfiRuntime rt;
   if (!rt.open()) {
     std::fprintf(stderr, "[stealify] FAIL: b8g-v8.dll not found next to stealify.exe\n");
     return 1;
   }
-  int rc = rt.eval(ss.str(), path, false);
+  int rc = rt.eval(src, path, false);
   rt.close();
   return rc;
 }
@@ -182,7 +385,7 @@ static int run_repl() {
 }
 
 static std::string resolve_folder_entry(const std::string &dir) {
-  const char *order[] = { "stealify.json", "stealify.ts", "stealify.mts", "stealify.js" };
+  const char *order[] = { "stealify.json", "stealify.ts", "stealify.mts" };
   for (const char *name : order) {
     std::string p = dir.empty() ? std::string(name) : (dir + PATH_SEP + name);
     if (file_exists(p)) return p;
@@ -190,13 +393,33 @@ static std::string resolve_folder_entry(const std::string &dir) {
   return {};
 }
 
+static std::string json_extract_string(const std::string &json, const char *key) {
+  std::string pat = std::string("\"") + key + "\"";
+  size_t k = json.find(pat);
+  if (k == std::string::npos) return {};
+  size_t c = json.find(':', k + pat.size());
+  if (c == std::string::npos) return {};
+  size_t q1 = json.find('"', c + 1);
+  if (q1 == std::string::npos) return {};
+  size_t q2 = json.find('"', q1 + 1);
+  if (q2 == std::string::npos) return {};
+  return json.substr(q1 + 1, q2 - q1 - 1);
+}
+
 static int run_entry(const std::string &path) {
-  if (path.size() >= 5 && path.substr(path.size() - 5) == ".json") {
+  if (ends_with(path, ".json")) {
     std::ifstream ifs(path, std::ios::binary);
     if (!ifs) return 1;
     std::ostringstream ss;
     ss << ifs.rdbuf();
-    std::printf("%s\n", ss.str().c_str());
+    std::string body = ss.str();
+    std::string entry = json_extract_string(body, "entry");
+    if (!entry.empty()) {
+      auto slash = path.find_last_of("\\/");
+      std::string target = (slash == std::string::npos) ? entry : (path.substr(0, slash + 1) + entry);
+      if (file_exists(target)) return run_file(target);
+    }
+    std::printf("%s\n", body.c_str());
     return 0;
   }
   return run_file(path);

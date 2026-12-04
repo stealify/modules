@@ -32,8 +32,8 @@
 struct stealify_cc_arena_t {
   uint32_t magic;
   uint32_t status;
-  uint32_t mode;    /* 0 = shared (.dll/.so), 1 = exe */
-  uint32_t lang;    /* 0 = c11, 1 = cpp20, 2 = asm (Intel-syntax x86_64/arm64) */
+  uint32_t mode;    /* 0 = shared (.dll/.so), 1 = exe, 2 = raw/uefi/mbr (flags only) */
+  uint32_t lang;    /* 0 = c11, 1 = cpp20, 2 = asm (Intel-syntax x86_64/x86/arm64) */
   uint32_t src_len;
   uint32_t log_len;
   uint32_t reserved[2];
