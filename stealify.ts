@@ -11,6 +11,7 @@
  *   5. `out/b8g-kernel-asm.dll` + `BOOTX64.EFI` + `b8g-mbr.bin` + `b8g-stage2-64.bin` + `b8g-whp-boot.dll`
  */
 import { compileNative } from './src/compiler/cc.mts';
+import { emitOciOutLayout } from './src/compiler/oci-out.mts';
 import { buildCompilerModule } from './src/compiler/stealify.mts';
 import { buildDisplayModule } from './src/display/stealify.mts';
 import { buildGpuModule } from './src/gpu/stealify.mts';
@@ -115,7 +116,7 @@ if (fsWr !== fsPayload.length || fsRd !== fsPayload.length || hostCpus < 1 || io
 /* 4. Build all 5 modular kernel targets */
 const hostDll = hostKernelAsm.compile(CC_DLL, {
   mode: 0,
-  outPath: 'out/b8g-kernel-asm.dll',
+  outPath: 'out/b8g-boot.dll',
   flags: '-target x86_64-pc-windows-msvc -nostdlib -fuse-ld=lld -Wl,/noentry',
 });
 const uefiEfi = uefiBootAsm.compile(CC_DLL, {
@@ -174,23 +175,31 @@ if (monitorCount < 1 || vmRc !== 0 || guestGpuCmds !== 8 || guestRing0Res !== 13
   throw new Error('Root self-host verification failed');
 }
 
+/* 6. Emit 1:1 OCI Image Layout (`out/oci-layout`, `out/blobs/sha256/*`, `out/units/<unit>/index.json`, `out/index.json`) */
+const WIN64_TRIPLET = 'x86_64-pc-windows-msvc';
+const ociOut = emitOciOutLayout('out/stealify-fs.dll', 'out', [
+  { name: 'stealify',         filePath: cliExe.outPath,    triplet: WIN64_TRIPLET,            semver: '2.0.0', revision: 0 },
+  { name: 'stealify-cc',      filePath: ccDll.outPath,     triplet: WIN64_TRIPLET,            semver: '1.0.0', revision: 0 },
+  { name: 'stealify-display', filePath: dispDll.outPath,   triplet: WIN64_TRIPLET,            semver: '1.0.0', revision: 0 },
+  { name: 'stealify-gpu',     filePath: gpuDll.outPath,    triplet: WIN64_TRIPLET,            semver: '1.0.0', revision: 0 },
+  { name: 'stealify-fs',      filePath: fsDll.outPath,     triplet: WIN64_TRIPLET,            semver: '1.0.0', revision: 0 },
+  { name: 'stealify-proc',    filePath: procDll.outPath,   triplet: WIN64_TRIPLET,            semver: '1.0.0', revision: 0 },
+  { name: 'stealify-io',      filePath: ioDll.outPath,     triplet: WIN64_TRIPLET,            semver: '1.0.0', revision: 0 },
+  { name: 'stealify-net',     filePath: netDll.outPath,    triplet: WIN64_TRIPLET,            semver: '1.0.0', revision: 0 },
+  { name: 'b8g-boot',         filePath: hostDll.outPath,   triplet: WIN64_TRIPLET,            semver: '2.0.0', revision: 0 },
+  { name: 'b8g-uefi-x64',     filePath: uefiEfi.outPath,   triplet: 'x86_64-unknown-uefi',    semver: '0.0.0', revision: 0 },
+  { name: 'b8g-mbr-16',       filePath: mbrBin.outPath,    triplet: 'i386-unknown-mbr16',     semver: '0.0.0', revision: 0 },
+  { name: 'b8g-stage2-64',    filePath: stage2Bin.outPath, triplet: 'x86_64-unknown-none',    semver: '0.0.0', revision: 0 },
+  { name: 'b8g-whp-boot',     filePath: 'out/b8g-whp-boot.dll', triplet: WIN64_TRIPLET,       semver: '3.0.0', revision: 0 },
+]);
+
 JSON.stringify({
   status: 'STEALIFY_MODULES_SELFHOST_VERIFIED',
-  built: [
-    cliExe.outPath,
-    ccDll.outPath,
-    dispDll.outPath,
-    gpuDll.outPath,
-    fsDll.outPath,
-    procDll.outPath,
-    ioDll.outPath,
-    netDll.outPath,
-    hostDll.outPath,
-    uefiEfi.outPath,
-    mbrBin.outPath,
-    stage2Bin.outPath,
-    'out/b8g-whp-boot.dll',
-  ],
+  ociLayout: {
+    indexPath: ociOut.indexPath,
+    unitCount: ociOut.unitCount,
+    sampleSpecifiers: ociOut.units.slice(0, 4).map((u) => u.specifier),
+  },
   verified: {
     monitors: monitorCount,
     osModules: { fsBytes: fsRd, hostCpus, iocpKey: '0x' + ioKey.toString(16), udpEchoBytes },

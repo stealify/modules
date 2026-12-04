@@ -22,9 +22,9 @@ struct stealify_fs_arena_t {
   uint32_t is_dir;       /* [16] */
   uint32_t data_len;     /* [20] */
   uint32_t reserved[2];  /* [24..31] */
-  char     path[512];    /* [32..543] */
-  char     path2[512];   /* [544..1055] */
-  uint8_t  data[262144]; /* [1056..263199] */
+  char     path[512];     /* [32..543] */
+  char     path2[512];    /* [544..1055] */
+  uint8_t  data[1048576]; /* [1056..1049631] 1 MiB zero-copy I/O buffer */
 };
 
 static stealify_fs_arena_t *g_a = nullptr;
