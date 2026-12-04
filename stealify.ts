@@ -10,7 +10,14 @@
  *   4. `out/stealify-gpu.dll`     (native D3D11/DXGI hardware GPU command ring)
  *   5. `out/b8g-kernel-asm.dll` + `BOOTX64.EFI` + `b8g-mbr.bin` + `b8g-stage2-64.bin` + `b8g-whp-boot.dll`
  */
-import { compileNative } from './native/compiler/cc.mts';
+import { compileNative } from './src/compiler/cc.mts';
+import { buildCompilerModule } from './src/compiler/stealify.mts';
+import { buildDisplayModule } from './src/display/stealify.mts';
+import { buildGpuModule } from './src/gpu/stealify.mts';
+import { buildFsModule } from './src/fs/stealify.mts';
+import { buildProcModule } from './src/proc/stealify.mts';
+import { buildIoModule } from './src/io/stealify.mts';
+import { buildNetModule } from './src/net/stealify.mts';
 import { hostKernelAsm } from '../stealify/src/boot/host-dll.mts';
 import { uefiBootAsm } from '../stealify/src/boot/uefi-x64.mts';
 import { mbrBootAsm } from '../stealify/src/boot/mbr-16-to-64.mts';
@@ -31,25 +38,13 @@ const cliExe = compileNative({
   mode: 1,
   lang: 1,
   flags: '-I' + ABI_INC + ' -I.',
-  src: '#include "cli/cli.cc"\n',
+  src: '#include "src/cli/cli.cc"\n',
 });
 
-const ccDll = compileNative({
-  outPath: 'out/stealify-cc.dll',
-  mode: 0,
-  lang: 1,
-  flags: '-I' + ABI_INC + ' -I.',
-  src: '#include "native/compiler/compiler.cc"\n',
-});
+const ccDll = buildCompilerModule('out/stealify-cc.dll', ABI_INC);
 
 /* 2. Build & verify stealify-display.dll (libdisplay) */
-const dispDll = compileNative({
-  outPath: 'out/stealify-display.dll',
-  mode: 0,
-  lang: 1,
-  flags: '-I' + ABI_INC + ' -I. -luser32 -lgdi32',
-  src: '#include "native/display/display.cc"\n',
-});
+const dispDll = buildDisplayModule('out/stealify-display.dll', ABI_INC);
 
 const disp = ffi.b8g('out/stealify-display.dll');
 const dab = new ArrayBuffer(320 + 16 * 64);
@@ -58,43 +53,13 @@ const monitorCount = Number(disp.step(4, 0n));
 disp.close();
 
 /* 3. Build & verify stealify-gpu.dll (D3D11/DXGI hardware GPU) */
-const gpuDll = compileNative({
-  outPath: 'out/stealify-gpu.dll',
-  mode: 0,
-  lang: 1,
-  flags: '-I' + ABI_INC + ' -I. -luser32',
-  src: '#include "native/gpu/gpu.cc"\n',
-});
+const gpuDll = buildGpuModule('out/stealify-gpu.dll', ABI_INC);
 
 /* 3b. Build & live-verify clean 4-symbol OS modules (fs, proc, io, net) */
-const fsDll = compileNative({
-  outPath: 'out/stealify-fs.dll',
-  mode: 0,
-  lang: 1,
-  flags: '-I' + ABI_INC + ' -I.',
-  src: '#include "native/fs/fs.cc"\n',
-});
-const procDll = compileNative({
-  outPath: 'out/stealify-proc.dll',
-  mode: 0,
-  lang: 1,
-  flags: '-I' + ABI_INC + ' -I.',
-  src: '#include "native/proc/proc.cc"\n',
-});
-const ioDll = compileNative({
-  outPath: 'out/stealify-io.dll',
-  mode: 0,
-  lang: 1,
-  flags: '-I' + ABI_INC + ' -I.',
-  src: '#include "native/io/io.cc"\n',
-});
-const netDll = compileNative({
-  outPath: 'out/stealify-net.dll',
-  mode: 0,
-  lang: 1,
-  flags: '-I' + ABI_INC + ' -I. -lws2_32',
-  src: '#include "native/net/net.cc"\n',
-});
+const fsDll = buildFsModule('out/stealify-fs.dll', ABI_INC);
+const procDll = buildProcModule('out/stealify-proc.dll', ABI_INC);
+const ioDll = buildIoModule('out/stealify-io.dll', ABI_INC);
+const netDll = buildNetModule('out/stealify-net.dll', ABI_INC);
 
 /* Live selftests for fs, proc, io, net */
 const fsMod = ffi.b8g('out/stealify-fs.dll');
