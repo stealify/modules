@@ -159,6 +159,53 @@ if (bootRc !== 0 || !hyperv.longModeEntered || !hyperv.idtLoaded || hyperv.guest
   throw new Error('Hyper-V VT-x verification failed: ' + JSON.stringify(hyperv));
 }
 
+/* 4. Live Hyper-V Guest `out 0xB801` GPU Ring -> Real Hardware D3D11 GPU verification */
+const vmGpu = ffi.b8g('out/b8g-whp-boot.dll');
+const vmGpuAb = new ArrayBuffer(vmGpu.info().arenaMinBytes);
+const vmGpuDv = new DataView(vmGpuAb);
+const vmGpuBytes = new Uint8Array(vmGpuAb);
+const ws2 = (buf: Uint8Array, off: number, s: string): void => {
+  for (let i = 0; i < s.length; i++) buf[off + i] = s.charCodeAt(i);
+  buf[off + s.length] = 0;
+};
+vmGpu.init(vmGpuAb);
+ws2(vmGpuBytes, 64, 'out/b8g-mbr.bin');
+ws2(vmGpuBytes, 320, 'out/b8g-stage2-64.bin');
+vmGpuDv.setUint32(44, 320, true);
+vmGpuDv.setUint32(48, 180, true);
+const gStepRc = Number(vmGpu.step(3, 0n));
+const guestGpuCmds = vmGpuDv.getUint32(56, true);
+
+const hostGpu = ffi.b8g('stealify-gpu.dll');
+const hGpuAb = new ArrayBuffer(hostGpu.info().arenaMinBytes);
+const hGpuDv = new DataView(hGpuAb);
+const hGpuBytes = new Uint8Array(hGpuAb);
+hostGpu.init(hGpuAb);
+hGpuDv.setUint32(4, 640, true);
+hGpuDv.setUint32(8, 360, true);
+hGpuDv.setUint32(20, 2, true); // HEADLESS_GPU (real D3D11 hardware offscreen render target)
+hGpuDv.setUint32(16, guestGpuCmds, true);
+hGpuBytes.set(new Uint8Array(vmGpuAb, 1344, guestGpuCmds * 32), 512);
+const hGpuRc = Number(hostGpu.step(1, 0n));
+let gpuAdapter = '';
+for (let i = 0; i < 128 && hGpuBytes[72 + i] !== 0; i++) gpuAdapter += String.fromCharCode(hGpuBytes[72 + i]);
+const hardwareGpu = {
+  vmDoorbellRc: gStepRc,
+  guestGpuCmds,
+  cmdBytesTransferred: guestGpuCmds * 32,
+  hostGpuRc: hGpuRc,
+  adapter: gpuAdapter,
+  vramMb: hGpuDv.getUint32(64, true),
+  featureLevel: '0x' + hGpuDv.getUint32(68, true).toString(16),
+  frameSeq: hGpuDv.getUint32(12, true),
+};
+hostGpu.close();
+vmGpu.close();
+
+if (gStepRc !== 0 || guestGpuCmds !== 8 || hGpuRc !== 0 || hardwareGpu.frameSeq !== 1) {
+  throw new Error('Hyper-V -> Hardware GPU verification failed: ' + JSON.stringify(hardwareGpu));
+}
+
 JSON.stringify({
   status: 'STEALIFY_MODULAR_KERNEL_VERIFIED',
   targets: {
@@ -170,4 +217,5 @@ JSON.stringify({
   },
   liveRing0: { name: info.name, isaMask: '0x' + isaMask.toString(16), totalDispatched },
   hyperv,
+  hardwareGpu,
 });
